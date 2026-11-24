@@ -328,7 +328,7 @@ def find_transcript(video_path, wanted=None, fp=None):
     """``(raw_transcript, path, reason)``. ``raw_transcript`` is None when
     nothing usable is saved; ``reason`` then says why (for the log)."""
     fp = fp or fingerprint(video_path)
-    wanted = wanted or current_settings()
+    wanted = current_settings() if wanted is None else wanted
     reason = "no saved transcript"
     for base in _candidate_bases(video_path, fp):
         path = base + TRANSCRIPT_SUFFIX

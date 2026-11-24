@@ -209,3 +209,17 @@ def test_no_audio_error_propagates(tmp_path):
         raise NoAudioError("no audio")
     with pytest.raises(NoAudioError):
         sc.get_or_transcribe(video, transcriber=silent)
+
+
+def test_status_reports_a_transcript_the_current_settings_would_not_reuse(tmp_path, monkeypatch):
+    video = _video(tmp_path)
+    monkeypatch.setenv("WHISPER_MODEL", "large-v3-turbo")
+    sc.get_or_transcribe(video, transcriber=Counter(ENGLISH))
+    monkeypatch.setenv("WHISPER_MODEL", "large-v3")
+    sc.record_use(video, "clips", job_id="j1", ranges=[[1, 2]], count=1)
+    st = sc.status(video)
+    assert st["transcribed"] is True
+    assert st["transcript"]["reusable_now"] is False
+    assert "large-v3-turbo" in st["transcript"]["not_reusable_because"]
+    ledger = json.load(open(os.path.splitext(video)[0] + ".openshorts.json", encoding="utf-8"))
+    assert ledger["transcript"]["settings"]["model"] == "large-v3-turbo"
