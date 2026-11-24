@@ -54,6 +54,7 @@ uvicorn app:app --host 0.0.0.0 --port 8000
 | `cinematic.py` | Cinematic look (grade/sharpen/LUT/glow/grain/vignette/gradients/letterbox): one ffmpeg pass, applied per clip after generation (`/api/clip/look`) or at render for API callers. Order: denoise → LUT → grade → sharpen (CAS) → glow → grain. `.cube` LUTs live in `assets/luts/` and only listed names are accepted. `GET /api/look-options` is the dashboard's list |
 | `caption_styles.py` | Caption looks: 23 presets (19 ported from ClipForge, `film_pop` for the film modules), 5 theme bundles, the override schema and the bundled font registry (`fonts/`) |
 | `hooks.py` | Hook text overlay generation with font rendering |
+| `source_sidecar.py` | Transcript (JSON/SRT/VTT/TXT) and usage ledger saved beside the source; every module reuses them |
 | `s3_uploader.py` | AWS S3 upload with caching |
 | `subtitles.py` | SRT/ASS generation (legacy karaoke + `generate_ass_styled` for the ClipForge presets), FFmpeg subtitle burning, dubbed video transcription |
 | `translate.py` | ElevenLabs dubbing API for AI voice translation |
@@ -774,6 +775,41 @@ WINS" section from the top and bottom clips by viewed-vs-swiped once there are
 numbers, not from taste; `tests/test_audience_profiles.py` fails if the old
 placeholder words come back.
 
+### Transcripts and a usage ledger beside the source (`source_sidecar.py`)
+
+Every module that transcribes a source goes through
+`source_sidecar.get_or_transcribe` (`main.transcribe_video` calls it, so the
+clip maker, the chat route, comedy and the Thumbnail Studio get it; the film
+tabs pass it to `fp.transcribe_film`). A video is heard once, ever. Beside
+`MyVideo.mp4` it writes `MyVideo.transcript.json` (the master, with word
+timings and an `openshorts` block: fingerprint + settings),
+`MyVideo.transcript.srt/.vtt/.txt` (exports for people), and after each render
+`MyVideo.openshorts.json` + `MyVideo.clips.txt` (the ledger: module, job, time
+ranges cut). `POST /api/source/sidecar` (self-host) reads both for the badge
+under the local-file picker.
+
+The rules that matter:
+- **Only the JSON is read back.** Captions need a time per word; an SRT
+  keeps one per line. The exports are named `.transcript.*` so a film's own
+  `MyFilm.srt` is never overwritten.
+- **Matched by content**, size + sha256 of the first and last 4 MB, never by
+  name. A rename is found through `output/.sources/<hash>/pointer.json`.
+- **Reused only when the stored settings are at least as good**
+  (`compatible`): same forced language (or auto-detected to it), not turbo
+  when the job wants a full model, vocals on if asked, same names prompt if
+  one is given. Otherwise it transcribes again and overwrites, and the log
+  says why.
+- **Hinglish is stored raw** (`transcribe_media(romanize=False)`) and
+  romanised on the way out, so one Hindi transcript serves `hi` and
+  `hinglish` jobs.
+- **Uploads and YouTube downloads** (anything under the app's `uploads/` or
+  `output/`) have no real source folder and are swept by age, so their
+  files go to `output/.sources/<hash>/` (dot-dirs are skipped by both
+  sweeps). A folder that refuses the write falls back there too.
+- **Never fails a job**, off in cloud mode and with `SOURCE_SIDECARS=0`.
+  `used_ranges()` is there for a picker that should prefer fresh moments;
+  no picker reads it yet.
+
 ### The same video twice (`source_history.py`, `/api/source/check`)
 
 Re-submitting a video by accident is the most expensive mistake the UI allows:
@@ -950,6 +986,7 @@ request degrades to "no effect", never to a broken filtergraph.
 | Method | Route | Purpose |
 |--------|-------|---------|
 | POST | `/api/source/check` | Has this source been cut before? (title/size/URL, no file) |
+| POST | `/api/source/sidecar` | Saved transcript + usage ledger beside a local video (self-host only) |
 | GET | `/api/local/browse` | Walk the server's own disk to name a local video (self-host only) |
 | POST | `/api/process/local` | Render a local file: `transcribe_only` (stop at the chat brief), `clips_json`/`clips_path` (picks from a chat), `transcript_job` (reuse an earlier transcript). Self-host only |
 | GET | `/api/local/brief/{job_id}` | The `paste_into_chat.txt` a transcribe-only job wrote (self-host only) |

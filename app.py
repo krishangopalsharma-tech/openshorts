@@ -2759,6 +2759,28 @@ async def source_check(request: Request):
     }
 
 
+@app.post("/api/source/sidecar")
+async def source_sidecar_status(request: Request):
+    """Is this local video already transcribed, and what has been made from it?
+
+    Reads the sidecars source_sidecar.py leaves beside the file
+    (``MyVideo.transcript.json``, ``MyVideo.openshorts.json``). Self-host only,
+    like every route that takes a local path: 404 in cloud mode.
+    """
+    if BILLING_ENABLED:
+        raise HTTPException(status_code=404, detail="Not found")
+    body = await request.json() if await request.body() else {}
+    video_path = str(body.get("video_path") or "").strip().strip('"')
+    if not video_path or not os.path.isfile(video_path):
+        raise HTTPException(status_code=400, detail="video_path must name a file on this machine")
+    import source_sidecar
+    try:
+        return await asyncio.get_running_loop().run_in_executor(None, source_sidecar.status, video_path)
+    except Exception as e:  # noqa: BLE001 — advisory, never an error page
+        return {"enabled": source_sidecar.enabled(), "transcribed": False, "uses": [],
+                "by_module": {}, "error": str(e)[:200]}
+
+
 @app.post("/api/uploads")
 async def create_upload(request: Request):
     """Reserve an upload slot. Body (JSON, optional): {"filename": "..."}."""

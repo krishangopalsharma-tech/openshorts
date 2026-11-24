@@ -29,6 +29,7 @@ import HistoryTab from './components/HistoryTab';
 import ProfileMenu from './components/ProfileMenu';
 import Modal from './components/ui/Modal';
 import LocalFileBrowser from './components/LocalFileBrowser';
+import SourceSidecarBadge from './components/SourceSidecarBadge';
 import RunningJobs from './components/RunningJobs';
 import { thumbUrl } from './lib/localBrowser';
 import { useAuth } from './contexts/AuthContext';
@@ -2362,6 +2363,7 @@ function App() {
                           </p>
                         </div>
                       )}
+                      <SourceSidecarBadge videoPath={localVideoPath} />
 
                       {/* Already running. Offering the job beats refusing:
                           the user submitted again because nothing told them

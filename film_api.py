@@ -216,6 +216,18 @@ def _set_render(sid, key, **fields):
     _update(sid, fn)
 
 
+def _record_film_use(sess, module, key, ranges, title=None):
+    """One line in the ledger beside the film (MyFilm.openshorts.json /
+    MyFilm.clips.txt). Keyed by session + render key, so re-rendering the
+    same part or short replaces its entry instead of adding another."""
+    try:
+        import source_sidecar
+        source_sidecar.record_use(sess.get("video_path"), module, job_id=f"{sess['id'][:8]}/{key}",
+                                  ranges=ranges, count=1, note=title)
+    except Exception:  # noqa: BLE001 — the ledger never fails a render
+        pass
+
+
 def _start_thread(target, *args):
     t = threading.Thread(target=target, args=args, daemon=True)
     t.start()
@@ -298,7 +310,10 @@ def _transcribe_film_job(sid):
                                                    "started": time.time()}))
     sess = _load(sid)
     try:
-        cues = fp.transcribe_film(sess["video_path"])
+        # Through the source sidecar: a film heard once (by any module) is
+        # reused from MyFilm.transcript.json, and a fresh run is saved there.
+        import source_sidecar
+        cues = fp.transcribe_film(sess["video_path"], transcriber=source_sidecar.get_or_transcribe)
         if not cues:
             raise RuntimeError("whisper heard no speech in the film")
         path = fp.write_srt(cues, os.path.join(_session_dir(sid), "whisper.srt"))
@@ -721,6 +736,7 @@ def _render_recap_vo_job(sid, part, vo_path):
                     narration_cues=_narration_cues(plan, segments),
                     report=report, finished=time.time(),
                     segments=[{k: v for k, v in s.items() if k != "chunk"} for s in segments])
+        _record_film_use(sess, "recap", key, [[c.start, c.end] for c in plan.chunks], f"part {part}")
     except Exception as exc:  # noqa: BLE001
         _log(sid, key, f"failed: {exc}")
         _set_render(sid, key, status="failed", error=str(exc)[:500], finished=time.time())
@@ -856,6 +872,7 @@ def _render_recap_tts_job(sid, part, voice, speed):
                     narration_cues=_narration_cues(plan, narrated["segments"]),
                     report=report, finished=time.time(), generated=True,
                     segments=[{k: v for k, v in s.items() if k != "chunk"} for s in narrated["segments"]])
+        _record_film_use(sess, "recap", key, [[c.start, c.end] for c in plan.chunks], f"part {part}")
     except film_voice.VoiceOffline as exc:
         _log(sid, key, f"Kokoro offline: {exc}")
         _set_render(sid, key, status="failed", error=f"Kokoro is offline ({exc}). Start it: {film_voice.START_COMMAND}",
@@ -1230,6 +1247,8 @@ def _render_short_job(sid, index):
         }
         _set_render(sid, key, status="completed", output=clip["video_url"], file=served, job_id=job_id,
                     seconds=fm.total_seconds(segments), cuts=len(segments), finished=time.time())
+        _record_film_use(sess, "movie_edits" if sess.get("kind") == "edits" else "movie_shorts", key,
+                         [[x["start"], x["end"]] for x in segments], short.title)
     except Exception as exc:  # noqa: BLE001
         _log(sid, key, f"failed: {exc}")
         _set_render(sid, key, status="failed", error=str(exc)[:500], finished=time.time())

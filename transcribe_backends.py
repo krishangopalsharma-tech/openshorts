@@ -212,7 +212,7 @@ def run_whisper_transcription(media_path, **params):
         return _run_whisper_once(media_path, **params)
 
 
-def _transcribe_with_whisper(media_path):
+def _transcribe_with_whisper(media_path, romanize=True):
     language = transcribe_language()
     params = dict(WHISPER_TRANSCRIBE_PARAMS)
     if language:
@@ -269,7 +269,7 @@ def _transcribe_with_whisper(media_path):
         "language": info.language,
         "segments": out_segments,
     }
-    if language == HINGLISH:
+    if language == HINGLISH and romanize:
         import translit
         transcript = translit.romanize_transcript(transcript)
     return transcript
@@ -494,8 +494,13 @@ def _has_audio_stream(media_path) -> bool:
         return True  # probe failed — don't block, let the backend try
 
 
-def transcribe_media(media_path):
-    """Transcribe with the configured backend, falling back to whisper."""
+def transcribe_media(media_path, romanize=True):
+    """Transcribe with the configured backend, falling back to whisper.
+
+    ``romanize=False`` keeps a Hinglish job's transcript in Devanagari: the
+    source sidecar (source_sidecar.py) stores it raw so one transcript can
+    serve both a ``hi`` and a ``hinglish`` job, and romanises on the way out.
+    """
     # Silent videos (AI-generated clips, muted screen recordings) have no audio
     # stream; every ASR backend then crashes deep inside libav with an opaque
     # "tuple index out of range". Detect it up front and fail with a clear,
@@ -529,4 +534,4 @@ def transcribe_media(media_path):
             print(f"⚠️ [ASR] parakeet failed ({type(e).__name__}: {e}) — "
                   f"falling back to whisper")
 
-    return _transcribe_with_whisper(media_path)
+    return _transcribe_with_whisper(media_path, romanize=romanize)

@@ -1570,11 +1570,36 @@ def clear_transcript_checkpoint(output_dir):
 TRANSCRIPT_LOG_LINES = int(os.environ.get("TRANSCRIPT_LOG_LINES", "30"))
 
 
+def _clip_module(args):
+    """The ledger's name for what this run made."""
+    if os.environ.get("COMEDY_CARD") == "1" or os.environ.get("COMEDY_METADATA", "").strip():
+        return "comedy"
+    return "manual_clips" if getattr(args, "clips", None) else "clips"
+
+
+def _record_source_use(input_video, output_dir, shorts, args):
+    try:
+        import source_sidecar
+        made = list(shorts)
+        ranges = [[c.get("start"), c.get("end")] for c in made]
+        titles = [c.get("video_title_for_youtube_short") for c in made if c.get("video_title_for_youtube_short")]
+        note = "; ".join(titles[:6]) if titles else None
+        source_sidecar.record_use(input_video, _clip_module(args),
+                                  job_id=os.path.basename(os.path.abspath(output_dir)),
+                                  ranges=ranges, count=len(made), note=note)
+    except Exception as e:  # noqa: BLE001 — never fails the job
+        print(f"⚠️ Source usage not recorded ({e})")
+
+
 def transcribe_video(video_path):
     print("🎙️  Transcribing video...")
-    from transcribe_backends import transcribe_media
+    # Through the source sidecar: a video already heard by any module (the
+    # clip maker, the chat route, the Thumbnail Studio, the film tabs) is
+    # reused from MyVideo.transcript.json beside it, and a fresh one is saved
+    # there for the next. See source_sidecar.py.
+    import source_sidecar
 
-    transcript = transcribe_media(video_path)
+    transcript = source_sidecar.get_or_transcribe(video_path)
 
     segments = transcript['segments']
     print(f"   Detected language '{transcript['language']}', {len(segments)} segments")
@@ -2278,6 +2303,10 @@ if __name__ == '__main__':
             # layout_ranges) so the editor can see what is already burned into each clip.
             if any('auto_hook' in c or 'hook_grounding' in c or 'layout_ranges' in c or 'comedy_card' in c for c in shorts):
                 jsonfile.dump_atomic(metadata_file, clips_data, indent=2)
+
+            # The ledger beside the source: which module cut what from it, so
+            # the next module (or the user, reading MyVideo.clips.txt) knows.
+            _record_source_use(input_video, output_dir, shorts, args)
 
     # Clean up original if requested
     if args.url and not args.keep_original and os.path.exists(input_video):
